@@ -265,6 +265,15 @@ const ChatThreadSchema = new mongoose.Schema({
     index: true
   },
 
+  // Sugestão de resposta gerada por IA (fora do site, sem custo de API — ver POST /ai-suggestion).
+  // Visível só pra admin (removida da resposta pra qualquer outro papel em chat.controller.js),
+  // porque é derivada de conteúdo clínico do prontuário.
+  aiSuggestion: {
+    text: { type: String, default: null },
+    generatedAt: { type: Date, default: null },
+    basedOn: { type: String, default: null }
+  },
+
   // Timestamps
   createdAt: {
     type: Date,

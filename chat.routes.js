@@ -9,6 +9,7 @@ const {
   getInternalStaffThread,
   getThreads,
   getThreadById,
+  setAiSuggestion,
   addMessage,
   uploadChatAttachments,
   updateThreadStatus,
@@ -62,6 +63,9 @@ router.put('/threads/:id/status', protect, authorize('secretary', 'doctor', 'adm
 
 // PUT /api/chat/threads/:id/internal-pending - Alterar pendencia interna (uso interno)
 router.put('/threads/:id/internal-pending', protect, authorize('secretary', 'doctor', 'admin'), updateThreadInternalPending);
+
+// POST /api/chat/threads/:id/ai-suggestion - Salvar sugestão de resposta por IA (admin apenas)
+router.post('/threads/:id/ai-suggestion', protect, authorize('admin'), setAiSuggestion);
 
 // ===============================
 // MENSAGENS

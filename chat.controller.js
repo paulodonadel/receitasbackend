@@ -126,6 +126,12 @@ const sanitizeThreadForRole = (thread, userRole) => {
     delete plainThread.customSortOrder;
   }
 
+  // Sugestão de IA é derivada do prontuário (iClinic) — só admin pode ver, nem 'doctor'
+  // (decisão explícita do Dr. Paulo, mais restritiva que o resto do chat clínico).
+  if (userRole !== 'admin') {
+    delete plainThread.aiSuggestion;
+  }
+
   return plainThread;
 };
 
@@ -229,20 +235,28 @@ const validateAttachments = (attachments = []) => {
 };
 
 const resolveUploadsBaseDir = () => {
+  // Se UPLOADS_DIR está configurado (disco persistente do Render), ele manda sempre —
+  // mesmo que a pasta ainda não exista (cria na hora). Nunca cair pra uma pasta dentro
+  // do próprio código só porque ela "já existe": essa pasta é apagada a cada deploy, e
+  // foi exatamente isso que causou anexos de chat sumindo depois de atualizações.
   const configuredDir = process.env.UPLOADS_DIR;
-  const candidates = [
-    configuredDir,
+  if (configuredDir) {
+    if (!fs.existsSync(configuredDir)) {
+      fs.mkdirSync(configuredDir, { recursive: true });
+    }
+    return configuredDir;
+  }
+
+  const fallbacks = [
     path.join(__dirname, '..', 'uploads'),
     path.join(__dirname, 'uploads')
-  ].filter(Boolean);
-
-  for (const dir of candidates) {
+  ];
+  for (const dir of fallbacks) {
     if (fs.existsSync(dir)) {
       return dir;
     }
   }
-
-  return candidates[0] || path.join(__dirname, '..', 'uploads');
+  return fallbacks[0];
 };
 
 const ensureChatUploadsDir = () => {
@@ -1384,6 +1398,49 @@ exports.updateThreadInternalPending = async (req, res, next) => {
     res.status(500).json({
       success: false,
       error: 'Erro ao atualizar pendencia interna'
+    });
+  }
+};
+
+// @desc    Salvar sugestão de resposta gerada por IA fora do site (Claude Desktop/agendado)
+// @route   POST /api/chat/threads/:id/ai-suggestion
+// @access  Private (admin apenas)
+exports.setAiSuggestion = async (req, res, next) => {
+  try {
+    const threadId = req.params.id;
+    const { text, basedOn = null } = req.body;
+
+    if (!text || !text.trim()) {
+      return res.status(400).json({
+        success: false,
+        error: 'Texto da sugestão é obrigatório'
+      });
+    }
+
+    const thread = await ChatThread.findById(threadId);
+    if (!thread) {
+      return res.status(404).json({
+        success: false,
+        error: 'Thread não encontrada'
+      });
+    }
+
+    thread.aiSuggestion = {
+      text: text.trim(),
+      generatedAt: new Date(),
+      basedOn
+    };
+    await thread.save();
+
+    res.status(200).json({
+      success: true,
+      data: { aiSuggestion: thread.aiSuggestion }
+    });
+  } catch (error) {
+    console.error('❌ Erro ao salvar sugestão de IA:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Erro ao salvar sugestão de IA'
     });
   }
 };

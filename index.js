@@ -247,6 +247,7 @@ const massNotificationRoutes = require('./massNotification.routes'); // Rotas de
 const prescriptionScheduleRoutes = require('./prescriptionSchedule.routes'); // Rotas de tabelas de prescrição
 const whatsappBotRoutes = require('./whatsappBot.routes'); // Rotas do bot WhatsApp (webhook Meta)
 const diaryRoutes = require('./diary.routes'); // Rotas do diário do paciente
+const prontuarioRoutes = require('./prontuario.routes'); // Rotas do prontuário extraído do iClinic (admin only)
 
 app.use('/api/auth', authRoutes);
 app.use('/api/receitas', prescriptionRoutes);
@@ -272,6 +273,7 @@ app.use('/api/mass-notifications', massNotificationRoutes); // Rotas de notifica
 app.use('/api/prescription-schedules', prescriptionScheduleRoutes); // Rotas de tabelas de prescrição
 app.use('/api/whatsapp', whatsappBotRoutes); // Bot WhatsApp (webhook Meta — sem autenticação)
 app.use('/api/diary', diaryRoutes); // Rotas do diário do paciente
+app.use('/api/prontuario', prontuarioRoutes); // Rotas do prontuário extraído do iClinic (admin only)
 
 // Endpoint protegido: verificar janela de 24h do WhatsApp para um paciente
 const WhatsappSession = require('./models/whatsappSession.model');
