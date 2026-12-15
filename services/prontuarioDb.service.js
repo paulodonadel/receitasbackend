@@ -214,6 +214,13 @@ function getPatientRecords(patientId) {
       gender: patient.gender,
       cpf: patient.cpf,
       mobilePhone: patient.mobile_phone,
+      homePhone: patient.home_phone,
+      email: patient.email,
+      city: patient.city,
+      state: patient.state,
+      healthInsurance: patient.healthinsurance,
+      active: !!patient.active,
+      dateAdded: fmtDate(patient.date_added),
       observation: patient.observation,
       summary: patient.summary
     },

@@ -59,8 +59,8 @@ exports.uploadExtrato = [
 
 exports.searchPatients = async (req, res) => {
   try {
-    const { q = '', page = '1' } = req.query;
-    const result = prontuarioDb.searchPatients(q, parseInt(page, 10) || 1);
+    const { q = '', page = '1', perPage = '50' } = req.query;
+    const result = prontuarioDb.searchPatients(q, parseInt(page, 10) || 1, parseInt(perPage, 10) || 50);
     return res.json({ success: true, ...result });
   } catch (error) {
     console.error('❌ Erro ao buscar pacientes do prontuário:', error);
