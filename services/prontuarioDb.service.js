@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { parse: parseCsv } = require('csv-parse/sync');
+const { parse } = require('csv-parse');
 
 const resolveUploadsBaseDir = () => {
   // Mesma regra do chat.controller.js: se UPLOADS_DIR está configurado (disco persistente),
@@ -356,12 +356,48 @@ function findCsv(dir, suffix) {
   return path.join(dir, files[files.length - 1]);
 }
 
-function readCsvRecords(filePath) {
-  const content = fs.readFileSync(filePath, 'utf8');
-  return parseCsv(content, { columns: true, skip_empty_lines: true, relax_column_count: true });
+// Processa o CSV em streaming (nunca carrega o arquivo inteiro, nem o array de linhas
+// inteiro, na memória) — os extratos reais do iClinic passam de 200MB e derrubavam o
+// processo por estouro de RAM (multer memoryStorage + csv-parse/sync antigos).
+function streamCsvInBatches(filePath, onBatch, batchSize = 500) {
+  return new Promise((resolve, reject) => {
+    const parser = fs
+      .createReadStream(filePath)
+      .pipe(parse({ columns: true, skip_empty_lines: true, relax_column_count: true }));
+
+    let batch = [];
+    let failed = false;
+
+    parser.on('data', (row) => {
+      batch.push(row);
+      if (batch.length >= batchSize) {
+        parser.pause();
+        Promise.resolve()
+          .then(() => onBatch(batch))
+          .then(() => {
+            batch = [];
+            parser.resume();
+          })
+          .catch((err) => {
+            failed = true;
+            parser.destroy(err);
+          });
+      }
+    });
+    parser.on('end', () => {
+      if (failed) return;
+      Promise.resolve()
+        .then(() => (batch.length ? onBatch(batch) : null))
+        .then(resolve)
+        .catch(reject);
+    });
+    parser.on('error', (err) => {
+      if (!failed) reject(err);
+    });
+  });
 }
 
-function mergeFromCsvFolder(dir) {
+async function mergeFromCsvFolder(dir) {
   const db = getDb();
   const patsBefore = db.prepare('SELECT COUNT(*) AS c FROM patients').get().c;
   const recsBefore = db.prepare('SELECT COUNT(*) AS c FROM records').get().c;
@@ -385,8 +421,7 @@ function mergeFromCsvFolder(dir) {
             @end_time, @content_text, @blocks_json, @healthinsurance, @date_added, @updated_at)
   `);
 
-  const patientRows = readCsvRecords(patientFile);
-  const mergePatients = db.transaction((rows) => {
+  const insertPatientBatch = db.transaction((rows) => {
     for (const row of rows) {
       let summary = '';
       const sp = parsePack(row.summary_pack);
@@ -417,10 +452,8 @@ function mergeFromCsvFolder(dir) {
       });
     }
   });
-  mergePatients(patientRows);
 
-  const recordRows = readCsvRecords(recordFile);
-  const mergeRecords = db.transaction((rows) => {
+  const insertRecordBatch = db.transaction((rows) => {
     for (const row of rows) {
       let contentText = '';
       let blocksJson = '[]';
@@ -453,7 +486,9 @@ function mergeFromCsvFolder(dir) {
       });
     }
   });
-  mergeRecords(recordRows);
+
+  await streamCsvInBatches(patientFile, (rows) => insertPatientBatch(rows));
+  await streamCsvInBatches(recordFile, (rows) => insertRecordBatch(rows));
 
   db.prepare(`
     INSERT OR IGNORE INTO physicians

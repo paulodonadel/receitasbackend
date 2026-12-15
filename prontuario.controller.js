@@ -5,40 +5,48 @@ const multer = require('multer');
 const AdmZip = require('adm-zip');
 const prontuarioDb = require('./services/prontuarioDb.service');
 
-const upload = multer({
-  storage: multer.memoryStorage(),
+// multer grava direto em disco (streaming) em vez de memoryStorage: os extratos reais do
+// iClinic passam de 200MB, e segurar o arquivo inteiro num Buffer na RAM (ainda mais com uma
+// segunda cópia via writeFileSync) estourava a memória do processo e derrubava o serviço
+// inteiro no Render (visto em produção em 2026-12-15 — reinício silencioso, sem erro no log).
+const makeUpload = (destDir) => multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, destDir),
+    filename: (req, file, cb) => cb(null, path.basename(file.originalname))
+  }),
   limits: { fileSize: 500 * 1024 * 1024, files: 5 }
 });
 
 exports.uploadExtrato = [
   (req, res, next) => {
-    upload.array('files', 5)(req, res, (error) => {
+    req.prontuarioTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prontuario-extrato-'));
+    makeUpload(req.prontuarioTmpDir).array('files', 5)(req, res, (error) => {
       if (!error) return next();
       const message = error.code === 'LIMIT_FILE_SIZE'
         ? 'Arquivo muito grande (máximo 500MB por arquivo)'
         : error.message || 'Erro ao receber o extrato';
+      fs.rmSync(req.prontuarioTmpDir, { recursive: true, force: true });
       res.status(400).json({ success: false, error: message });
     });
   },
   async (req, res) => {
+    const tmpDir = req.prontuarioTmpDir;
     const files = Array.isArray(req.files) ? req.files : [];
     if (!files.length) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
       return res.status(400).json({ success: false, error: 'Nenhum arquivo enviado' });
     }
 
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prontuario-extrato-'));
     try {
       for (const file of files) {
-        const destPath = path.join(tmpDir, path.basename(file.originalname));
-        fs.writeFileSync(destPath, file.buffer);
-        if (destPath.toLowerCase().endsWith('.zip')) {
-          const zip = new AdmZip(destPath);
+        if (file.path.toLowerCase().endsWith('.zip')) {
+          const zip = new AdmZip(file.path);
           zip.extractAllTo(tmpDir, true);
-          fs.unlinkSync(destPath);
+          fs.unlinkSync(file.path);
         }
       }
 
-      const result = prontuarioDb.mergeFromCsvFolder(tmpDir);
+      const result = await prontuarioDb.mergeFromCsvFolder(tmpDir);
       return res.json({ success: true, ...result });
     } catch (error) {
       console.error('❌ Erro ao atualizar prontuário:', error);
