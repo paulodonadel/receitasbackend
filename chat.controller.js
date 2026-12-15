@@ -1408,7 +1408,7 @@ exports.updateThreadInternalPending = async (req, res, next) => {
 exports.setAiSuggestion = async (req, res, next) => {
   try {
     const threadId = req.params.id;
-    const { text, basedOn = null } = req.body;
+    const { text, basedOn = null, clinicalNote = null } = req.body;
 
     if (!text || !text.trim()) {
       return res.status(400).json({
@@ -1428,7 +1428,8 @@ exports.setAiSuggestion = async (req, res, next) => {
     thread.aiSuggestion = {
       text: text.trim(),
       generatedAt: new Date(),
-      basedOn
+      basedOn,
+      clinicalNote: clinicalNote && clinicalNote.trim() ? clinicalNote.trim() : null
     };
     await thread.save();
 

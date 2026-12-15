@@ -271,7 +271,10 @@ const ChatThreadSchema = new mongoose.Schema({
   aiSuggestion: {
     text: { type: String, default: null },
     generatedAt: { type: Date, default: null },
-    basedOn: { type: String, default: null }
+    basedOn: { type: String, default: null },
+    // Observação clínica só pro Dr. Paulo (ex: medicação nova fora do prontuário,
+    // prazo vencido, inconsistência) — nunca vai pro composer, só exibida como alerta.
+    clinicalNote: { type: String, default: null }
   },
 
   // Timestamps
