@@ -135,6 +135,51 @@ function fmtDate(s) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
 }
 
+function calcAge(birthdateIso) {
+  const m = String(birthdateIso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const birth = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (Number.isNaN(birth.getTime())) return null;
+  const today = new Date();
+  let age = today.getUTCFullYear() - birth.getUTCFullYear();
+  const beforeBirthdayThisYear =
+    today.getUTCMonth() < birth.getUTCMonth() ||
+    (today.getUTCMonth() === birth.getUTCMonth() && today.getUTCDate() < birth.getUTCDate());
+  if (beforeBirthdayThisYear) age -= 1;
+  return age >= 0 ? age : null;
+}
+
+function genderLabel(gender) {
+  return gender === 'f' ? 'Feminino' : gender === 'm' ? 'Masculino' : '';
+}
+
+function calcDurationMinutes(startTime, endTime) {
+  if (!startTime || !endTime) return null;
+  const [sh, sm] = startTime.slice(0, 5).split(':').map(Number);
+  const [eh, em] = endTime.slice(0, 5).split(':').map(Number);
+  if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return null;
+  const mins = (eh * 60 + em) - (sh * 60 + sm);
+  return mins > 0 ? mins : null;
+}
+
+// Blocos estruturados da evolução (ex: "Anamnese", "Exame Físico", "Conduta") — o
+// `blocks_json` já guarda isso desde o merge, mas só era usado pra montar o `content_text`
+// achatado. Expor o título de cada bloco é o que falta pra exibição profissional.
+function parseBlocks(blocksJson) {
+  let blocks = [];
+  try {
+    blocks = JSON.parse(blocksJson || '[]');
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(blocks)) return [];
+  return blocks
+    .slice()
+    .sort((a, b) => (a.ordering || 0) - (b.ordering || 0))
+    .map((b) => ({ title: b.tab || b.name || 'Consulta', value: stripHtml(b.value) }))
+    .filter((b) => b.value);
+}
+
 // ---- busca de pacientes ----
 
 function searchPatients(q = '', page = 1, perPage = 25) {
@@ -155,8 +200,9 @@ function searchPatients(q = '', page = 1, perPage = 25) {
   const total = db.prepare(`SELECT COUNT(*) AS c FROM patients WHERE ${whereSql}`).get(...params).c;
 
   const rows = db.prepare(`
-    SELECT pk, patient_id, name, birthdate, gender, cpf, mobile_phone, healthinsurance,
-           (SELECT MAX(date) FROM records WHERE patient_id = patients.patient_id) AS last_visit
+    SELECT pk, patient_id, name, birthdate, gender, cpf, mobile_phone, healthinsurance, active,
+           (SELECT MAX(date) FROM records WHERE patient_id = patients.patient_id) AS last_visit,
+           (SELECT COUNT(*) FROM records WHERE patient_id = patients.patient_id) AS visit_count
     FROM patients
     WHERE ${whereSql}
     ORDER BY name COLLATE NOCASE
@@ -169,10 +215,14 @@ function searchPatients(q = '', page = 1, perPage = 25) {
       patientId: r.patient_id,
       name: r.name,
       birthdate: fmtDate(r.birthdate),
+      age: calcAge(r.birthdate),
       gender: r.gender,
+      cpf: r.cpf || '',
       mobilePhone: r.mobile_phone || '',
       healthInsurance: r.healthinsurance || '',
-      lastVisit: r.last_visit ? fmtDate(r.last_visit) : ''
+      active: !!r.active,
+      lastVisit: r.last_visit ? fmtDate(r.last_visit) : '',
+      visitCount: r.visit_count || 0
     })),
     total,
     page,
@@ -196,22 +246,30 @@ function getPatientRecords(patientId) {
     SELECT pk, date, start_time, end_time, physician_name, healthinsurance, content_text, blocks_json
     FROM records WHERE patient_id = ?
     ORDER BY date DESC, start_time DESC
-  `).all(patientId).map((r) => ({
-    pk: r.pk,
-    date: fmtDate(r.date),
-    dateRaw: r.date || '',
-    startTime: (r.start_time || '').slice(0, 5),
-    physicianName: r.physician_name || '',
-    healthInsurance: r.healthinsurance || '',
-    contentText: r.content_text || ''
-  }));
+  `).all(patientId).map((r) => {
+    const blocks = parseBlocks(r.blocks_json);
+    return {
+      pk: r.pk,
+      date: fmtDate(r.date),
+      dateRaw: r.date || '',
+      startTime: (r.start_time || '').slice(0, 5),
+      durationMinutes: calcDurationMinutes(r.start_time, r.end_time),
+      physicianName: r.physician_name || '',
+      healthInsurance: r.healthinsurance || '',
+      contentText: r.content_text || '',
+      blocks
+    };
+  });
 
   return {
     patient: {
       patientId: patient.patient_id,
       name: patient.name,
       birthdate: fmtDate(patient.birthdate),
+      birthdateRaw: patient.birthdate || '',
+      age: calcAge(patient.birthdate),
       gender: patient.gender,
+      genderLabel: genderLabel(patient.gender),
       cpf: patient.cpf,
       mobilePhone: patient.mobile_phone,
       homePhone: patient.home_phone,
@@ -222,7 +280,10 @@ function getPatientRecords(patientId) {
       active: !!patient.active,
       dateAdded: fmtDate(patient.date_added),
       observation: patient.observation,
-      summary: patient.summary
+      summary: patient.summary,
+      visitCount: records.length,
+      firstVisit: records.length ? fmtDate(records[records.length - 1].dateRaw) : '',
+      lastVisit: records.length ? fmtDate(records[0].dateRaw) : ''
     },
     records
   };
