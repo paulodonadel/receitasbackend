@@ -61,10 +61,11 @@ exports.searchPatients = async (req, res) => {
   try {
     const {
       q = '', page = '1', perPage = '50',
-      physician = '', date_from: dateFrom = '', date_to: dateTo = '', healthinsurance: healthInsurance = ''
+      date_from: dateFrom = '', date_to: dateTo = '', healthinsurance: healthInsurance = ''
     } = req.query;
+    const physicianIds = [].concat(req.query.physician || []).filter(Boolean);
     const result = prontuarioDb.searchPatients(q, parseInt(page, 10) || 1, parseInt(perPage, 10) || 50, {
-      physicianId: physician || undefined,
+      physicianIds,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       healthInsurance: healthInsurance || undefined
@@ -104,9 +105,10 @@ exports.getPatientRecords = async (req, res) => {
 
 exports.searchFullText = async (req, res) => {
   try {
-    const { q = '', physician = '', date_from: dateFrom = '', date_to: dateTo = '', page = '1' } = req.query;
+    const { q = '', date_from: dateFrom = '', date_to: dateTo = '', page = '1' } = req.query;
+    const physicianIds = [].concat(req.query.physician || []).filter(Boolean);
     const result = prontuarioDb.searchFullText(q, {
-      physicianId: physician || undefined,
+      physicianIds,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       page: parseInt(page, 10) || 1

@@ -202,7 +202,7 @@ function listHealthInsurances() {
 function searchPatients(q = '', page = 1, perPage = 25, filters = {}) {
   const db = getDb();
   const offset = (Math.max(1, page) - 1) * perPage;
-  const { physicianId, dateFrom, dateTo, healthInsurance } = filters;
+  const { physicianIds, dateFrom, dateTo, healthInsurance } = filters;
   const where = ['active = 1'];
   const params = [];
 
@@ -227,9 +227,13 @@ function searchPatients(q = '', page = 1, perPage = 25, filters = {}) {
   // responder por mais de 1 minuto em produção -- incidente real em 2026-12-16). A versão IN
   // roda a busca em `records` uma única vez (usa índice physician_id+date) e só depois
   // cruza o resultado com `patients`.
-  if (physicianId || dateFrom || dateTo) {
+  const hasPhysicianFilter = Array.isArray(physicianIds) && physicianIds.length > 0;
+  if (hasPhysicianFilter || dateFrom || dateTo) {
     const recConds = [];
-    if (physicianId) { recConds.push('physician_id = ?'); params.push(physicianId); }
+    if (hasPhysicianFilter) {
+      recConds.push(`physician_id IN (${physicianIds.map(() => '?').join(',')})`);
+      params.push(...physicianIds);
+    }
     if (dateFrom) { recConds.push('date >= ?'); params.push(dateFrom); }
     if (dateTo) { recConds.push('date <= ?'); params.push(dateTo); }
     where.push(`patient_id IN (SELECT DISTINCT patient_id FROM records WHERE ${recConds.join(' AND ')})`);
@@ -248,6 +252,24 @@ function searchPatients(q = '', page = 1, perPage = 25, filters = {}) {
     LIMIT ? OFFSET ?
   `).all(...params, perPage, offset);
 
+  // Profissionais vinculados a cada paciente da página atual -- consulta limitada aos
+  // patient_id já retornados (no máximo `perPage`), nunca à tabela inteira, pra não repetir
+  // o padrão que causou o incidente documentado acima.
+  const pagePatientIds = rows.map((r) => r.patient_id).filter(Boolean);
+  let physiciansByPatient = {};
+  if (pagePatientIds.length) {
+    const placeholders = pagePatientIds.map(() => '?').join(',');
+    const physRows = db.prepare(`
+      SELECT patient_id, GROUP_CONCAT(DISTINCT physician_name) AS names
+      FROM records
+      WHERE patient_id IN (${placeholders}) AND physician_name != ''
+      GROUP BY patient_id
+    `).all(...pagePatientIds);
+    physiciansByPatient = Object.fromEntries(
+      physRows.map((r) => [r.patient_id, (r.names || '').split(',').map((n) => n.trim()).filter(Boolean)])
+    );
+  }
+
   return {
     patients: rows.map((r) => ({
       pk: r.pk,
@@ -261,7 +283,8 @@ function searchPatients(q = '', page = 1, perPage = 25, filters = {}) {
       healthInsurance: r.healthinsurance || '',
       active: !!r.active,
       lastVisit: r.last_visit ? fmtDate(r.last_visit) : '',
-      visitCount: r.visit_count || 0
+      visitCount: r.visit_count || 0,
+      physicians: physiciansByPatient[r.patient_id] || []
     })),
     total,
     page,
@@ -399,7 +422,7 @@ function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function searchFullText(query, { physicianId, dateFrom, dateTo, page = 1, perPage = 20 } = {}) {
+function searchFullText(query, { physicianIds, dateFrom, dateTo, page = 1, perPage = 20 } = {}) {
   const db = getDb();
   const offset = (Math.max(1, page) - 1) * perPage;
   const { includeFts, excludeList } = parseBooleanSearch(query || '');
@@ -419,9 +442,9 @@ function searchFullText(query, { physicianId, dateFrom, dateTo, page = 1, perPag
     conditions.push('r.pk NOT IN (SELECT rowid FROM records_fts WHERE records_fts MATCH ?)');
     params.push(exc);
   }
-  if (physicianId) {
-    conditions.push('r.physician_id = ?');
-    params.push(physicianId);
+  if (Array.isArray(physicianIds) && physicianIds.length) {
+    conditions.push(`r.physician_id IN (${physicianIds.map(() => '?').join(',')})`);
+    params.push(...physicianIds);
   }
   if (dateFrom) {
     conditions.push('r.date >= ?');
