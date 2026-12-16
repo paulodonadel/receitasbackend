@@ -180,11 +180,27 @@ function parseBlocks(blocksJson) {
     .filter((b) => b.value);
 }
 
+// ---- listas auxiliares pros filtros de busca ----
+
+function listPhysicians() {
+  const db = getDb();
+  return db.prepare('SELECT id, name FROM physicians WHERE name != \'\' ORDER BY name COLLATE NOCASE').all();
+}
+
+function listHealthInsurances() {
+  const db = getDb();
+  return db.prepare(`
+    SELECT DISTINCT healthinsurance AS name FROM patients
+    WHERE healthinsurance != '' ORDER BY healthinsurance COLLATE NOCASE LIMIT 300
+  `).all().map((r) => r.name);
+}
+
 // ---- busca de pacientes ----
 
-function searchPatients(q = '', page = 1, perPage = 25) {
+function searchPatients(q = '', page = 1, perPage = 25, filters = {}) {
   const db = getDb();
   const offset = (Math.max(1, page) - 1) * perPage;
+  const { physicianId, dateFrom, dateTo, healthInsurance } = filters;
   const where = ['active = 1'];
   const params = [];
 
@@ -194,6 +210,22 @@ function searchPatients(q = '', page = 1, perPage = 25) {
     where.push('(name LIKE ? OR cpf LIKE ? OR CAST(patient_id AS TEXT) LIKE ?)');
     const like = `%${term}%`;
     params.push(like, digits ? `%${digits}%` : like, like);
+  }
+
+  if (healthInsurance) {
+    where.push('healthinsurance = ?');
+    params.push(healthInsurance);
+  }
+
+  // Profissional e/ou período filtram por quem teve ALGUMA consulta batendo o critério
+  // (EXISTS contra records) -- não existe coluna "profissional"/"última data" direto em
+  // patients que sirva pra isso.
+  if (physicianId || dateFrom || dateTo) {
+    const recConds = ['r.patient_id = patients.patient_id'];
+    if (physicianId) { recConds.push('r.physician_id = ?'); params.push(physicianId); }
+    if (dateFrom) { recConds.push('r.date >= ?'); params.push(dateFrom); }
+    if (dateTo) { recConds.push('r.date <= ?'); params.push(dateTo); }
+    where.push(`EXISTS (SELECT 1 FROM records r WHERE ${recConds.join(' AND ')})`);
   }
 
   const whereSql = where.join(' AND ');
@@ -582,5 +614,7 @@ module.exports = {
   getPatientByCpf,
   getPatientRecords,
   searchFullText,
-  mergeFromCsvFolder
+  mergeFromCsvFolder,
+  listPhysicians,
+  listHealthInsurances
 };

@@ -59,12 +59,33 @@ exports.uploadExtrato = [
 
 exports.searchPatients = async (req, res) => {
   try {
-    const { q = '', page = '1', perPage = '50' } = req.query;
-    const result = prontuarioDb.searchPatients(q, parseInt(page, 10) || 1, parseInt(perPage, 10) || 50);
+    const {
+      q = '', page = '1', perPage = '50',
+      physician = '', date_from: dateFrom = '', date_to: dateTo = '', healthinsurance: healthInsurance = ''
+    } = req.query;
+    const result = prontuarioDb.searchPatients(q, parseInt(page, 10) || 1, parseInt(perPage, 10) || 50, {
+      physicianId: physician || undefined,
+      dateFrom: dateFrom || undefined,
+      dateTo: dateTo || undefined,
+      healthInsurance: healthInsurance || undefined
+    });
     return res.json({ success: true, ...result });
   } catch (error) {
     console.error('❌ Erro ao buscar pacientes do prontuário:', error);
     return res.status(500).json({ success: false, error: 'Erro ao buscar pacientes' });
+  }
+};
+
+exports.getFilters = async (req, res) => {
+  try {
+    return res.json({
+      success: true,
+      physicians: prontuarioDb.listPhysicians(),
+      healthInsurances: prontuarioDb.listHealthInsurances()
+    });
+  } catch (error) {
+    console.error('❌ Erro ao buscar filtros do prontuário:', error);
+    return res.status(500).json({ success: false, error: 'Erro ao buscar filtros' });
   }
 };
 
