@@ -85,9 +85,11 @@ const SCHEMA_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_pat_name ON patients(name COLLATE NOCASE);
   CREATE INDEX IF NOT EXISTS idx_pat_cpf  ON patients(cpf);
+  CREATE INDEX IF NOT EXISTS idx_pat_patient_id ON patients(patient_id);
   CREATE INDEX IF NOT EXISTS idx_rec_pat  ON records(patient_id);
   CREATE INDEX IF NOT EXISTS idx_rec_phy  ON records(physician_id);
   CREATE INDEX IF NOT EXISTS idx_rec_date ON records(date DESC);
+  CREATE INDEX IF NOT EXISTS idx_rec_phy_date ON records(physician_id, date);
 `;
 
 function getDb() {
@@ -217,15 +219,20 @@ function searchPatients(q = '', page = 1, perPage = 25, filters = {}) {
     params.push(healthInsurance);
   }
 
-  // Profissional e/ou período filtram por quem teve ALGUMA consulta batendo o critério
-  // (EXISTS contra records) -- não existe coluna "profissional"/"última data" direto em
-  // patients que sirva pra isso.
+  // Profissional e/ou período filtram por quem teve ALGUMA consulta batendo o critério.
+  // IMPORTANTE: isso tem que ser um IN (subquery NÃO correlacionada), nunca um EXISTS
+  // correlacionado por paciente -- a primeira versão rodava a subquery uma vez PRA CADA um
+  // dos ~31 mil pacientes, e como better-sqlite3 é síncrono isso travou o processo Node
+  // inteiro (não só essa requisição; TODO o backend, inclusive login de paciente, ficou sem
+  // responder por mais de 1 minuto em produção -- incidente real em 2026-12-16). A versão IN
+  // roda a busca em `records` uma única vez (usa índice physician_id+date) e só depois
+  // cruza o resultado com `patients`.
   if (physicianId || dateFrom || dateTo) {
-    const recConds = ['r.patient_id = patients.patient_id'];
-    if (physicianId) { recConds.push('r.physician_id = ?'); params.push(physicianId); }
-    if (dateFrom) { recConds.push('r.date >= ?'); params.push(dateFrom); }
-    if (dateTo) { recConds.push('r.date <= ?'); params.push(dateTo); }
-    where.push(`EXISTS (SELECT 1 FROM records r WHERE ${recConds.join(' AND ')})`);
+    const recConds = [];
+    if (physicianId) { recConds.push('physician_id = ?'); params.push(physicianId); }
+    if (dateFrom) { recConds.push('date >= ?'); params.push(dateFrom); }
+    if (dateTo) { recConds.push('date <= ?'); params.push(dateTo); }
+    where.push(`patient_id IN (SELECT DISTINCT patient_id FROM records WHERE ${recConds.join(' AND ')})`);
   }
 
   const whereSql = where.join(' AND ');
